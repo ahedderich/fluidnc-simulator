@@ -1,0 +1,28 @@
+{
+  "name": "cnc-probing-tests",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "test":               "playwright test",
+    "test:z":             "playwright test specs/z-probe",
+    "test:hole":          "playwright test specs/hole-center",
+    "test:xyz:rect":      "playwright test specs/xyz-center-rect",
+    "test:xyz:round":     "playwright test specs/xyz-center-round",
+    "test:xyz":           "playwright test specs/xyz-center-rect specs/xyz-center-round",
+    "test:corner:bl":     "playwright test specs/corner-probe-bottom-left",
+    "test:corner:br":     "playwright test specs/corner-probe-bottom-right",
+    "test:corner:tl":     "playwright test specs/corner-probe-top-left",
+    "test:corner:tr":     "playwright test specs/corner-probe-top-right",
+    "test:corner":        "playwright test specs/corner-probe-bottom-left specs/corner-probe-bottom-right specs/corner-probe-top-left specs/corner-probe-top-right",
+    "test:edge:xplus":    "playwright test specs/edge-probe-x-plus",
+    "test:edge:xminus":   "playwright test specs/edge-probe-x-minus",
+    "test:edge:yplus":    "playwright test specs/edge-probe-y-plus",
+    "test:edge:yminus":   "playwright test specs/edge-probe-y-minus",
+    "test:edge":          "playwright test specs/edge-probe-x-plus specs/edge-probe-x-minus specs/edge-probe-y-plus specs/edge-probe-y-minus",
+    "test:ui":            "playwright test --ui",
+    "install:browsers":   "playwright install chromium"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.44.0"
+  }
+}
