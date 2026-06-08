@@ -217,29 +217,31 @@ const zPct = computed(() => {
           </text>
         </template>
 
-        <!-- Stock: rectangular -->
+        <!-- Stock: rectangular (rotated around stock centre) -->
         <template v-else>
-          <rect
-            :x="stockRect.x" :y="stockRect.y"
-            :width="stockRect.w" :height="stockRect.h"
-            fill="#1e3a5f" fill-opacity="0.85"
-            stroke="#3b82f6" stroke-width="1.5" rx="2"
-          />
-          <!-- Hole cut-out overlay -->
-          <circle
-            v-if="holeCircle"
-            :cx="holeCircle.cx" :cy="holeCircle.cy" :r="holeCircle.r"
-            fill="#111827"
-            stroke="#3b82f6" stroke-width="1" stroke-dasharray="4 2"
-          />
-          <text
-            :x="stockRect.x + stockRect.w / 2"
-            :y="stockRect.y + stockRect.h / 2"
-            text-anchor="middle" dominant-baseline="middle"
-            font-size="10" fill="#93c5fd" font-family="monospace"
-          >
-            {{ store.stock.size[0] }}&#215;{{ store.stock.size[1] }}mm
-          </text>
+          <g :transform="`rotate(${-(store.data.stock_rotation ?? 0)}, ${stockRect.x + stockRect.w / 2}, ${stockRect.y + stockRect.h / 2})`">
+            <rect
+              :x="stockRect.x" :y="stockRect.y"
+              :width="stockRect.w" :height="stockRect.h"
+              fill="#1e3a5f" fill-opacity="0.85"
+              stroke="#3b82f6" stroke-width="1.5" rx="2"
+            />
+            <!-- Hole cut-out overlay -->
+            <circle
+              v-if="holeCircle"
+              :cx="holeCircle.cx" :cy="holeCircle.cy" :r="holeCircle.r"
+              fill="#111827"
+              stroke="#3b82f6" stroke-width="1" stroke-dasharray="4 2"
+            />
+            <text
+              :x="stockRect.x + stockRect.w / 2"
+              :y="stockRect.y + stockRect.h / 2"
+              text-anchor="middle" dominant-baseline="middle"
+              font-size="10" fill="#93c5fd" font-family="monospace"
+            >
+              {{ store.stock.size[0] }}&#215;{{ store.stock.size[1] }}mm
+            </text>
+          </g>
         </template>
 
         <!-- Home marker at (0, 0) — top-right corner -->

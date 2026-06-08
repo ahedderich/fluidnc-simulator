@@ -83,6 +83,7 @@ export function useSimulator() {
     stock_shape?: 'rect' | 'round'
     stock_hole?: boolean
     stock_hole_diameter?: number
+    stock_rotation?: number
   }) {
     send({ type: 'config', ...cfg })
     try {
@@ -101,5 +102,14 @@ export function useSimulator() {
     send({ type: 'config', soft_limits_enabled: enabled })
   }
 
-  return { connect, disconnect, setProbePin, updateConfig, setSoftLimits }
+  /** Reset machine position, alarms, and all runtime state to startup defaults */
+  async function resetMachine() {
+    try {
+      await fetch(`${apiBase}/api/reset`, { method: 'POST' })
+    } catch {
+      // ignore — state update will arrive via WebSocket
+    }
+  }
+
+  return { connect, disconnect, setProbePin, updateConfig, setSoftLimits, resetMachine }
 }

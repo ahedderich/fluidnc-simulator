@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { useSimulatorStore } from '~/stores/simulator'
+import { useSimulatorStore, DEFAULT } from '~/stores/simulator'
 import { useSimulator } from '~/composables/useSimulator'
 
 const store = useSimulatorStore()
-const { updateConfig, setSoftLimits } = useSimulator()
+const { updateConfig, setSoftLimits, resetMachine } = useSimulator()
 
 // Local form state — initialised from store, applied on "Apply"
 const originX          = ref(0)
@@ -19,6 +19,7 @@ const softLimitsLocal  = ref(false)
 const stockShape       = ref<'rect' | 'round'>('rect')
 const stockHole        = ref(false)
 const stockHoleDiam    = ref(0)
+const stockRotation    = ref(0)
 
 // Sync from store when data first arrives (or changes externally)
 watch(
@@ -37,6 +38,7 @@ watch(
     stockShape.value      = d.stock_shape ?? 'rect'
     stockHole.value       = d.stock_hole ?? false
     stockHoleDiam.value   = d.stock_hole_diameter ?? 0
+    stockRotation.value   = d.stock_rotation ?? 0
   },
   { immediate: true },
 )
@@ -55,12 +57,31 @@ async function apply() {
     stock_shape:         stockShape.value,
     stock_hole:          stockHole.value,
     stock_hole_diameter: stockHole.value ? stockHoleDiam.value : 0,
+    stock_rotation:      stockShape.value === 'rect' ? stockRotation.value : 0,
   })
 }
 
 function onSoftLimitsChange(event: Event) {
   const enabled = (event.target as HTMLInputElement).checked
   setSoftLimits(enabled)
+}
+
+async function reset() {
+  originX.value         = DEFAULT.stock_origin[0]
+  originY.value         = DEFAULT.stock_origin[1]
+  originZ.value         = DEFAULT.stock_origin[2]
+  sizeW.value           = DEFAULT.stock_size[0]
+  sizeL.value           = DEFAULT.stock_size[1]
+  sizeH.value           = DEFAULT.stock_size[2]
+  limitX.value          = DEFAULT.machine_limits[0]
+  limitY.value          = DEFAULT.machine_limits[1]
+  limitZ.value          = DEFAULT.machine_limits[2]
+  softLimitsLocal.value = DEFAULT.soft_limits_enabled
+  stockShape.value      = DEFAULT.stock_shape
+  stockHole.value       = DEFAULT.stock_hole
+  stockHoleDiam.value   = DEFAULT.stock_hole_diameter
+  stockRotation.value   = DEFAULT.stock_rotation
+  await Promise.all([apply(), resetMachine()])
 }
 </script>
 
@@ -166,6 +187,15 @@ function onSoftLimitsChange(event: Event) {
           />
         </div>
 
+        <!-- Rotation — rect only -->
+        <div v-if="stockShape === 'rect'" class="flex flex-col gap-1">
+          <label class="text-xs text-gray-500">Rotation (deg, CCW)</label>
+          <input
+            v-model.number="stockRotation" type="number" step="1"
+            class="input-field"
+          />
+        </div>
+
       </div>
     </div>
 
@@ -219,12 +249,20 @@ function onSoftLimitsChange(event: Event) {
       </label>
     </div>
 
-    <button
-      class="w-full py-2 px-4 rounded bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium transition-colors"
-      @click="apply"
-    >
-      Apply Config
-    </button>
+    <div class="flex gap-2">
+      <button
+        class="flex-1 py-2 px-4 rounded bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium transition-colors"
+        @click="apply"
+      >
+        Apply Config
+      </button>
+      <button
+        class="py-2 px-4 rounded bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm font-medium transition-colors"
+        @click="reset"
+      >
+        Reset
+      </button>
+    </div>
   </div>
 </template>
 

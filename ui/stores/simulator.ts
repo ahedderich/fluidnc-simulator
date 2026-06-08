@@ -15,9 +15,10 @@ export interface SimulatorData {
   stock_shape:          'rect' | 'round'
   stock_hole:           boolean
   stock_hole_diameter:  number
+  stock_rotation:       number
 }
 
-const DEFAULT: SimulatorData = {
+export const DEFAULT: SimulatorData = {
   machine_pos:         [0, 0, 0],
   wpos:                [0, 0, 0],
   active_state:        'Idle',
@@ -25,14 +26,15 @@ const DEFAULT: SimulatorData = {
   feed_rate:           0,
   spindle_speed:       0,
   // Home is at (0,0) top-right; stock sits in negative XY quadrant
-  stock_origin:        [-250, -250, -100],
-  stock_size:          [100, 100, 20],
+  stock_origin:        [-300, -300, -100],
+  stock_size:          [200, 200, 20],
   machine_limits:      [400, 400, 200],
   limit_pins:          [false, false, false],
   soft_limits_enabled: false,
   stock_shape:         'rect',
   stock_hole:          false,
   stock_hole_diameter: 0,
+  stock_rotation:      3,
 }
 
 export const useSimulatorStore = defineStore('simulator', () => {

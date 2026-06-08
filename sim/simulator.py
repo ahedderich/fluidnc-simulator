@@ -46,12 +46,13 @@ class SimulatorState:
     # Configurable via web UI
     # Home is at machine (0, 0, 0) — top-right corner.
     # Stock sits in the negative XY quadrant (X- to the left, Y- toward operator).
-    stock_origin: list = field(default_factory=lambda: [-250.0, -250.0, -100.0])
+    stock_origin: list = field(default_factory=lambda: [-300.0, -300.0, -100.0])
     stock_size:   list = field(default_factory=lambda: [100.0, 100.0, 20.0])
     machine_limits: list = field(default_factory=lambda: [400.0, 400.0, 200.0])
     stock_shape: str = 'rect'          # 'rect' or 'round'
     stock_hole: bool = False           # True = stock has a through-hole at centre
     stock_hole_diameter: float = 0.0   # hole diameter in mm (0 = no hole)
+    stock_rotation: float = 0.0        # rotation around Z axis, degrees CCW (rect only)
 
     # Runtime
     hold: bool = False
@@ -122,6 +123,7 @@ class SimulatorState:
             'stock_shape':         self.stock_shape,
             'stock_hole':          self.stock_hole,
             'stock_hole_diameter': self.stock_hole_diameter,
+            'stock_rotation':      self.stock_rotation,
             'variables':           dict(self.variables),
         }
 
@@ -129,11 +131,16 @@ class SimulatorState:
 # ─── FluidNC Expression Evaluator ─────────────────────────────────────────────
 
 def eval_expression(expr: str, state: SimulatorState) -> float:
-    """Safely evaluate a FluidNC %variable expression."""
+    """Safely evaluate a FluidNC %variable expression.
+
+    posx/posy/posz expose the current *work* position (machine_pos - wcs_offset),
+    matching real FluidNC behaviour where %var expressions see WCS coordinates.
+    """
+    wpos = state.wpos
     ns = {
-        'posx': state.machine_pos[0],
-        'posy': state.machine_pos[1],
-        'posz': state.machine_pos[2],
+        'posx': wpos[0],
+        'posy': wpos[1],
+        'posz': wpos[2],
         'Math': math,
         'math': math,
         **state.variables,
@@ -234,37 +241,66 @@ def check_stock_collision(
                 if dy < 0 and start[1] > byi >= cy:
                     return [cx, byi, cz]
 
-    else:  # rect
-        hole_cx = (x0 + x1) / 2.0
-        hole_cy = (y0 + y1) / 2.0
+    else:  # rect — supports arbitrary Z-axis rotation
+        sx_r, sy_r = state.stock_size[0], state.stock_size[1]
+        hw, hl = sx_r / 2.0, sy_r / 2.0        # half-widths in local frame
+        # Stock centre in world XY (rotation pivot)
+        cx_w = state.stock_origin[0] + hw
+        cy_w = state.stock_origin[1] + hl
 
-        if primary == 2:  # Z primary
+        angle_rad = math.radians(state.stock_rotation)
+        cos_a = math.cos(angle_rad)
+        sin_a = math.sin(angle_rad)
+
+        def to_local(wx: float, wy: float) -> tuple[float, float]:
+            """World XY → stock-local XY (centred at stock centre)."""
+            ddx, ddy = wx - cx_w, wy - cy_w
+            return cos_a * ddx + sin_a * ddy, -sin_a * ddx + cos_a * ddy
+
+        def to_world(lx: float, ly: float) -> tuple[float, float]:
+            """Stock-local XY → world XY."""
+            return cos_a * lx - sin_a * ly + cx_w, sin_a * lx + cos_a * ly + cy_w
+
+        # Current and start positions in local frame
+        lx_c, ly_c = to_local(cx, cy)
+        lx_s, ly_s = to_local(start[0], start[1])
+        lx_t, ly_t = to_local(target[0], target[1])
+
+        # Primary motion axis determined in local frame
+        dlx, dly = lx_t - lx_s, ly_t - ly_s
+        primary = [abs(dlx), abs(dly), abs(dz)].index(max(abs(dlx), abs(dly), abs(dz)))
+
+        if primary == 2:  # Z primary — check tool is over the stock footprint
             if dz < 0 and start[2] > z1 >= cz:   # moving down, crossed top face
-                if x0 <= cx <= x1 and y0 <= cy <= y1:
-                    if inner_r > 0 and (cx - hole_cx) ** 2 + (cy - hole_cy) ** 2 <= inner_r ** 2:
+                if -hw <= lx_c <= hw and -hl <= ly_c <= hl:
+                    if inner_r > 0 and lx_c ** 2 + ly_c ** 2 <= inner_r ** 2:
                         return None  # tool is over the hole — passes through
                     return [cx, cy, z1]
             if dz > 0 and start[2] < z0 <= cz:   # moving up, crossed bottom face
-                if x0 <= cx <= x1 and y0 <= cy <= y1:
-                    if inner_r > 0 and (cx - hole_cx) ** 2 + (cy - hole_cy) ** 2 <= inner_r ** 2:
+                if -hw <= lx_c <= hw and -hl <= ly_c <= hl:
+                    if inner_r > 0 and lx_c ** 2 + ly_c ** 2 <= inner_r ** 2:
                         return None
                     return [cx, cy, z0]
 
-        elif primary == 0:  # X primary
-            if dx > 0 and start[0] < x0 <= cx:   # hit left face
-                if y0 <= cy <= y1 and z0 <= cz <= z1:
-                    return [x0, cy, cz]
-            if dx < 0 and start[0] > x1 >= cx:   # hit right face
-                if y0 <= cy <= y1 and z0 <= cz <= z1:
-                    return [x1, cy, cz]
+        elif primary == 0:  # local-X primary
+            if dlx > 0 and lx_s < -hw <= lx_c:   # hit -X face (local)
+                if -hl <= ly_c <= hl and z0 <= cz <= z1:
+                    wx, wy = to_world(-hw, ly_c)
+                    return [wx, wy, cz]
+            if dlx < 0 and lx_s > hw >= lx_c:    # hit +X face (local)
+                if -hl <= ly_c <= hl and z0 <= cz <= z1:
+                    wx, wy = to_world(hw, ly_c)
+                    return [wx, wy, cz]
 
-        elif primary == 1:  # Y primary
-            if dy > 0 and start[1] < y0 <= cy:   # hit near face
-                if x0 <= cx <= x1 and z0 <= cz <= z1:
-                    return [cx, y0, cz]
-            if dy < 0 and start[1] > y1 >= cy:   # hit far face
-                if x0 <= cx <= x1 and z0 <= cz <= z1:
-                    return [cx, y1, cz]
+        elif primary == 1:  # local-Y primary
+            if dly > 0 and ly_s < -hl <= ly_c:   # hit -Y face (local)
+                if -hw <= lx_c <= hw and z0 <= cz <= z1:
+                    wx, wy = to_world(lx_c, -hl)
+                    return [wx, wy, cz]
+            if dly < 0 and ly_s > hl >= ly_c:    # hit +Y face (local)
+                if -hw <= lx_c <= hw and z0 <= cz <= z1:
+                    wx, wy = to_world(lx_c, hl)
+                    return [wx, wy, cz]
 
     return None
 
@@ -398,13 +434,20 @@ def parse_coords(line: str) -> dict:
     return result
 
 
-def resolve_target(current: list, dist_mode: str, axes: dict) -> list:
-    """Compute absolute target position from current pos + parsed coords."""
+def resolve_target(current: list, dist_mode: str, axes: dict,
+                   wcs_offset: Optional[list] = None) -> list:
+    """Compute absolute machine-coordinate target from current pos + parsed coords.
+
+    In G90 mode the incoming axis values are work-coordinate positions, so the
+    active WCS offset must be added to convert to machine coordinates.
+    In G91 mode the values are relative increments and no offset is applied.
+    """
     target = list(current)
+    off = wcs_offset or [0.0, 0.0, 0.0]
     for i, axis in enumerate(('X', 'Y', 'Z')):
         if axis in axes:
             if dist_mode == 'G90':
-                target[i] = axes[axis]
+                target[i] = axes[axis] + off[i]
             else:
                 target[i] = current[i] + axes[axis]
     return target
@@ -414,13 +457,20 @@ async def process_gcode(raw_line: str, state: SimulatorState) -> list[str]:
     """Process one complete gcode line and return response strings."""
     # Strip line numbers
     line = re.sub(r'^[Nn]\d+\s*', '', raw_line.strip())
+
+    # Echo (MSG, text) comments before stripping — real FluidNC behaviour
+    msg_responses = [
+        f'[MSG:{m.group(1).strip()}]'
+        for m in re.finditer(r'\(MSG,\s*([^)]*)\)', line, re.IGNORECASE)
+    ]
+
     # Strip inline comments
     line = re.sub(r'\([^)]*\)', '', line).strip()
     if ';' in line:
         line = line.split(';')[0].strip()
 
     if not line:
-        return ['ok']
+        return msg_responses + ['ok']
 
     # ── FluidNC %variable assignment
     if line.startswith('%'):
@@ -462,7 +512,8 @@ async def process_gcode(raw_line: str, state: SimulatorState) -> list[str]:
 
         if axes:
             state.jog_cancel = False
-            target = resolve_target(state.machine_pos, local_dist_mode, axes)
+            target = resolve_target(state.machine_pos, local_dist_mode, axes,
+                                    state.wcs_offsets[state.active_wcs])
             if state.soft_limits_enabled:
                 if check_soft_limits(target, state.machine_limits) is not None:
                     state.active_state = 'Alarm'
@@ -520,7 +571,8 @@ async def process_gcode(raw_line: str, state: SimulatorState) -> list[str]:
         feedrate = coords.get('F', state.feed_rate or 100.0)
         state.feed_rate = feedrate
         axes = {k: v for k, v in coords.items() if k in ('X', 'Y', 'Z')}
-        target = resolve_target(state.machine_pos, state.dist_mode, axes)
+        target = resolve_target(state.machine_pos, state.dist_mode, axes,
+                                state.wcs_offsets[state.active_wcs])
         contact, success, alarm_str = await simulate_move(
             state.machine_pos, target, feedrate, state, probe_mode=True
         )
@@ -543,7 +595,8 @@ async def process_gcode(raw_line: str, state: SimulatorState) -> list[str]:
     if re.search(r'\bG0\b', line_up):
         axes = {k: v for k, v in coords.items() if k in ('X', 'Y', 'Z')}
         if axes:
-            target = resolve_target(state.machine_pos, state.dist_mode, axes)
+            target = resolve_target(state.machine_pos, state.dist_mode, axes,
+                                    state.wcs_offsets[state.active_wcs])
             if state.soft_limits_enabled:
                 if check_soft_limits(target, state.machine_limits) is not None:
                     state.active_state = 'Alarm'
@@ -563,7 +616,8 @@ async def process_gcode(raw_line: str, state: SimulatorState) -> list[str]:
         state.feed_rate = feedrate
         axes = {k: v for k, v in coords.items() if k in ('X', 'Y', 'Z')}
         if axes:
-            target = resolve_target(state.machine_pos, state.dist_mode, axes)
+            target = resolve_target(state.machine_pos, state.dist_mode, axes,
+                                    state.wcs_offsets[state.active_wcs])
             if state.soft_limits_enabled:
                 if check_soft_limits(target, state.machine_limits) is not None:
                     state.active_state = 'Alarm'
@@ -582,7 +636,8 @@ async def process_gcode(raw_line: str, state: SimulatorState) -> list[str]:
         feedrate = coords.get('F', state.feed_rate or 100.0)
         state.feed_rate = feedrate
         axes = {k: v for k, v in coords.items() if k in ('X', 'Y', 'Z')}
-        target = resolve_target(state.machine_pos, state.dist_mode, axes)
+        target = resolve_target(state.machine_pos, state.dist_mode, axes,
+                                state.wcs_offsets[state.active_wcs])
         if state.soft_limits_enabled:
             if check_soft_limits(target, state.machine_limits) is not None:
                 state.active_state = 'Alarm'
@@ -827,6 +882,7 @@ class ConfigModel(BaseModel):
     stock_shape:          Optional[str] = None   # 'rect' | 'round'
     stock_hole:           Optional[bool] = None
     stock_hole_diameter:  Optional[float] = None
+    stock_rotation:       Optional[float] = None  # degrees, CCW, rect only
 
 
 class ProbeModel(BaseModel):
@@ -861,6 +917,7 @@ def create_api(state: SimulatorState) -> FastAPI:
             'stock_shape':         state.stock_shape,
             'stock_hole':          state.stock_hole,
             'stock_hole_diameter': state.stock_hole_diameter,
+            'stock_rotation':      state.stock_rotation,
         }
 
     @app.post('/api/config')
@@ -879,6 +936,8 @@ def create_api(state: SimulatorState) -> FastAPI:
             state.stock_hole = body.stock_hole
         if body.stock_hole_diameter is not None and body.stock_hole_diameter >= 0:
             state.stock_hole_diameter = body.stock_hole_diameter
+        if body.stock_rotation is not None:
+            state.stock_rotation = body.stock_rotation % 360
         await broadcast_state(state, force=True)
         return {'ok': True}
 
@@ -948,6 +1007,8 @@ def create_api(state: SimulatorState) -> FastAPI:
                         val = float(msg['stock_hole_diameter'])
                         if val >= 0:
                             state.stock_hole_diameter = val
+                    if 'stock_rotation' in msg:
+                        state.stock_rotation = float(msg['stock_rotation']) % 360
                     await broadcast_state(state, force=True)
 
         except WebSocketDisconnect:
